@@ -38,7 +38,9 @@ const day='2026-12-30';
 const answer=(offset,correct,assisted=false)=>C.recordAnswer(state,id,correct?words[0].word:'oops',correct,assisted,C.addDays(day,offset));
 answer(0,false);answer(0,true);
 assert.equal(state.records[id].stage,0);
-assert.equal(C.queue(words,state,'daily',C.addDays(day,1))[0].id,id);
+// The missed word waits until the 299 new words have had their turn.
+assert.ok(!C.queue(words,state,'daily',C.addDays(day,1),299).some(x=>x.id===id));
+assert.equal(C.queue(words,state,'daily',C.addDays(day,1),300).at(-1).id,id);
 answer(1,true);answer(1,true);assert.equal(state.records[id].stage,1);
 answer(2,true);answer(3,true);assert.equal(state.records[id].stage,2);
 answer(5,true);answer(12,true);
@@ -75,11 +77,8 @@ for(const mode of ['daily','test','tricky']){
    assert.equal(C.advance(s,words,w.word,day),true);
    if(i===139)assert.deepEqual(C.validate(JSON.parse(JSON.stringify(s)),words),s);
  }
- assert.equal(q.queue.length,mode==='test'?300:600);
- if(mode==='test'){
-  assert.equal(s.tests[0].misses.length,300);
-  assert.equal(q.phase,'complete');
- }else{
+ assert.equal(q.queue.length,600);
+ {
   for(const item of q.queue.slice(300)){
    const w=words.find(w=>w.id===item.id);
    C.submit(s,words,w.word,day);
@@ -88,8 +87,29 @@ for(const mode of ['daily','test','tricky']){
   }
   assert.equal(q.phase,'complete');
  }
+ if(mode==='test')assert.equal(s.tests[0].misses.length,300);
  assert.deepEqual(C.validate(JSON.parse(JSON.stringify(s)),words),s);
 }
+const cover=C.empty(),seen=new Set();
+for(let n=0;n<3;n++){
+ for(const {id} of C.queue(words,cover,'daily',C.addDays(day,n))){
+  assert.ok(!seen.has(id),'repeated before all words were covered');
+  seen.add(id);C.recordAnswer(cover,id,'',true,false,C.addDays(day,n));
+ }
+}
+assert.equal(seen.size,300);
+// A test repeats a missed word as often as needed, scoring the first try only.
+const again=C.empty();again.session=C.makeSession(words.slice(0,2),again,'test',day,2);
+const target=again.session.queue[0].id;
+const spell=ok=>{const q=again.session,w=words.find(w=>w.id===q.queue[q.index].id);C.submit(again,words,ok?w.word:'no',day);C.advance(again,words,w.word,day);};
+spell(false);spell(true);
+for(let i=0;i<4;i++){spell(false);assert.equal(again.session.phase,'answer');assert.deepEqual(C.validate(JSON.parse(JSON.stringify(again)),words),again);}
+const early=JSON.parse(JSON.stringify(again));C.endTest(early,day);
+assert.equal(early.session.base,2);assert.deepEqual(early.tests[0].misses,[target]);
+assert.deepEqual(C.validate(JSON.parse(JSON.stringify(early)),words),early);
+spell(true);
+assert.equal(again.session.phase,'complete');
+assert.deepEqual(again.tests,[{date:day,total:2,misses:[target]}]);
 const resize=C.empty();
 resize.session=C.makeSession(words,resize,'daily',day);
 const current=resize.session.queue[0].id;

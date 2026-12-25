@@ -40,9 +40,8 @@ function queue(words,state,mode,date=day(),size=state.settings.goal){
  }
  const due=familiar.filter(w=>get(w).due<=date).sort(prioritize);
  const later=familiar.filter(w=>get(w).due>date).sort(prioritize);
- const reserve=Math.min(Math.ceil(size/5),fresh.length,Math.max(0,size-due.filter(w=>!get(w).stage).length));
- const reviews=due.slice(0,size-reserve);
- return items([...reviews,...fresh,...due.slice(reviews.length),...later]);
+ // Cover every word once before repeating any.
+ return items([...fresh,...due,...later]);
 }
 function makeSession(words,state,mode,date=day(),size=state.settings.goal){
  const q=queue(words,state,mode,date,size);
@@ -57,7 +56,8 @@ function submit(state,words,answer,date=day()){
  const correct=normalize(answer)===normalize(w.word);
  const result=recordAnswer(state,w.id,answer,correct,s.assisted,date);
  s.results.push(result);
- if(s.mode!=='test'&&(!correct||s.assisted)&&!item.retry)s.queue.push({id:item.id,retry:true});
+ // Test misses come back until spelled correctly. Practice gets one retry.
+ if(s.mode==='test'?!correct:(!correct||s.assisted)&&!item.retry)s.queue.push({id:item.id,retry:true});
  s.phase='feedback';return result;
 }
 function advance(state,words,copy='',date=day()){
@@ -68,10 +68,21 @@ function advance(state,words,copy='',date=day()){
  s.index++;s.assisted=false;
  s.phase=s.index===s.queue.length?'complete':'answer';
  if(s.phase==='complete'&&s.mode==='test'){
-  const misses=s.results.filter(x=>!x.correct).map(x=>x.id);
-  state.tests.push({date,total:s.base,misses});
+  recordTest(state,date);
  }
  return true;
+}
+// The score uses first answers only.
+function recordTest(state,date){
+ const s=state.session,misses=s.results.slice(0,s.base).filter(x=>!x.correct).map(x=>x.id);
+ state.tests.push({date,total:s.base,misses});
+}
+function endTest(state,date=day()){
+ const s=state.session;
+ if(s?.mode!=='test'||s.phase!=='answer')return;
+ if(!s.results.length){state.session=null;return;}
+ s.base=Math.min(s.base,s.results.length);s.queue.length=s.results.length;
+ s.phase='complete';recordTest(state,date);
 }
 function resizeDaily(words,state,goal,date=day()){
  if(!validGoal(goal))throw Error('Invalid goal');
@@ -107,7 +118,7 @@ function validate(data,words){
  for(const key of ['session','paused']){
   const q=data[key];if(!q)continue;
   const mode=q.mode==='bee'?'test':q.mode;
-  if(!modes.includes(mode)||!Array.isArray(q.queue)||!validGoal(q.base)||q.queue.length<q.base||q.queue.length>2*q.base||!q.queue.every((x,i)=>ids.has(x.id)&&x.retry===(i>=q.base))||!isInt(q.index,0,q.queue.length)||!['answer','feedback','complete'].includes(q.phase)||typeof q.assisted!=='boolean'||!Array.isArray(q.results))throw Error('Invalid saved session.');
+  if(!modes.includes(mode)||!Array.isArray(q.queue)||!validGoal(q.base)||q.queue.length<q.base||q.queue.length>(mode==='test'?100:2)*q.base||!q.queue.every((x,i)=>ids.has(x.id)&&x.retry===(i>=q.base))||!isInt(q.index,0,q.queue.length)||!['answer','feedback','complete'].includes(q.phase)||typeof q.assisted!=='boolean'||!Array.isArray(q.results))throw Error('Invalid saved session.');
   if(new Set(q.queue.slice(0,q.base).map(x=>x.id)).size!==q.base||q.results.some((x,i)=>x.id!==q.queue[i]?.id||!result.records[x.id])||(q.phase==='complete')!==(q.index===q.queue.length)||q.results.length!==q.index+Number(q.phase==='feedback'))throw Error('Invalid session progress.');
   if(data.version===1&&q.results.length===0&&mode!=='tricky')continue;
   result[key]={mode,queue:q.queue.map(x=>({id:x.id,retry:x.retry})),index:q.index,phase:q.phase,assisted:q.assisted,results:q.results.map(clean),base:q.base,date:validDate(q.date)?q.date:(q.results.at(-1)?.date||day())};
@@ -118,6 +129,6 @@ function validate(data,words){
  });
  return result;
 }
-const api={day,addDays,normalize,empty,status,tricky,recordAnswer,shuffle,queue,validGoal,makeSession,needsCopy,submit,advance,resizeDaily,streak,validate};
+const api={day,addDays,normalize,empty,status,tricky,recordAnswer,shuffle,queue,validGoal,makeSession,needsCopy,submit,advance,endTest,resizeDaily,streak,validate};
 root.SpellCore=api;if(typeof module!=='undefined')module.exports=api;
 })(typeof globalThis!=='undefined'?globalThis:window);

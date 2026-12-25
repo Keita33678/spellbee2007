@@ -159,8 +159,9 @@ const plural=(n,unit='word')=>n+' '+unit+(n===1?'':'s');
 const goalButton=()=>`<button class="goalEdit" data-edit>${icon('target')}<span>Daily goal <b>${plural(state.settings.goal)}</b></span>${icon('pen')}</button>`;
 function sidebar(){
  const a=stats(),goal=state.settings.goal,s=state.session,test=page==='test';
- const hits=s?.results.filter(r=>r.correct&&!r.assisted).length||0;
- const total=s?.results.length||0;
+ const scored=(test?s?.results.slice(0,s.base):s?.results)||[];
+ const hits=scored.filter(r=>r.correct&&!r.assisted).length;
+ const total=scored.length;
  const percent=Math.min(100,100*a.today/goal);
  const paused=state.paused?.phase!=='complete'&&state.paused;
  return `<aside>
@@ -170,7 +171,7 @@ function sidebar(){
  <small>${test?(total?'Correct on the first try':'No attempts yet'):percent===100?'Goal reached!':'Words practiced'}</small></div>
  ${art(test?'trophy':'honey')}</div>
  <div class="track"><i style="width:${test?(total?hits/total*100:0):percent}%"></i></div>
- ${test?`<p class="testNote">No hints. Correct each miss before you move on. Your first answer sets your score.</p>`:week()}</section>
+ ${test?`<p class="testNote">No hints. Missed words come back until you spell them all. Your first answer sets your score.</p>`:week()}</section>
  <a class="card invitation ${test?'study':'challenge'}" href="${test?'#practice':'#test'}">
  <div><span class="eyeline">${test?'Practice mode':'Test mode'}</span>
  <h2>${paused?(test?'Resume practice':'Resume test'):(test?'Keep learning':'Test yourself')}</h2>
@@ -210,14 +211,14 @@ function setupTest(a){
  const options={all:'All 300 words'};
  if(a.seen)options.studied='Studied words ('+a.seen+')';
  if(lastMisses)options.missed='Last test mistakes ('+lastMisses+')';
- const initial=a.seen?'studied':'all';
- const limit=a.seen||words.length;
+ const initial='all';
+ const limit=words.length;
  return `${heading('Test mode')}
  <div class="layout"><article class="card testSetup">
  <div class="testHero">${art('trophy')}<div><span class="eyeline">First tries count</span><h2>Ready to test yourself?</h2><p>Listen and spell without hints. You can replay the audio. If you miss a word, you’ll see it right away and type it correctly.</p></div></div>
  <form id="startTest">
  <label for="scope">What would you like to test?</label><select id="scope">${optionList(options,initial)}</select>
- <label for="testSize">Number of words</label><input required id="testSize" type="number" min="1" max="${limit}" value="${Math.min(limit,state.settings.goal)}" inputmode="numeric">
+ <label for="testSize">Number of words</label><input required id="testSize" type="number" min="1" max="${limit}" value="${limit}" inputmode="numeric">
  <div class="actions"><small id="testLimit">${plural(limit)} available</small><button type="submit" class="primary">${icon('cup')}Start test</button></div>
  </form></article><aside><section class="card daily"><span class="eyeline">Last test</span>${recent?`<div class="total">${recent.total-recent.misses.length}<span> / ${recent.total}</span></div><p>${dateText(recent.date)} · ${recent.misses.length} missed</p><a class="launch" href="#progress">See progress</a>`:'<h2>Your first score will appear here.</h2>'}</section>
  <a class="card invitation study" href="#practice"><div><span class="eyeline">Practice mode</span><h2>Keep learning</h2><p>Use hints and try again.</p><span class="launch">Practice</span></div>${art('book')}</a></aside></div>`;
@@ -278,9 +279,11 @@ function feedback(s){
 function complete(s){
  const initial=s.results.slice(0,s.base),hits=initial.filter(x=>x.correct&&!x.assisted).length;
  const retries=s.results.slice(s.base).filter(x=>x.correct&&!x.assisted).length;
+ const cleared=new Set(s.results.filter(x=>x.correct).map(x=>x.id));
+ const open=s.mode==='test'?initial.some(x=>!cleared.has(x.id)):hits<s.base;
  return `<div class="summary"><b>${icon('cup')} ${hits} / ${s.base} correct on the first try</b>
- <p>${hits===s.base?'You spelled every word without a hint!':retries?'You remembered '+retries+' more on the second try.':'Missed words are saved for your next review.'}</p></div>
- <div class="row endButtons">${s.mode==='test'?'<button class="primary" id="again">New test</button>':'<button class="primary" data-mode="daily">Another round</button>'}${hits<s.base?(s.mode==='test'?'<button id="retest">Retest missed words</button>':'<button data-mode="tricky">Review tricky words</button>'):''}</div>
+ <p>${hits===s.base?'You spelled every word without a hint!':s.mode==='test'?(open?'Some missed words still need practice.':'You then spelled every missed word correctly.'):retries?'You remembered '+retries+' more on the second try.':'Missed words are saved for your next review.'}</p></div>
+ <div class="row endButtons">${s.mode==='test'?'<button class="primary" id="again">New test</button>':'<button class="primary" data-mode="daily">Another round</button>'}${open?(s.mode==='test'?'<button id="retest">Retest missed words</button>':'<button data-mode="tricky">Review tricky words</button>'):''}</div>
 ${initial.map(x=>`<div class="result"><button class="mini" data-id="${x.id}" aria-label="Hear ${escape(lookup[x.id].word)}">${icon('sound')}</button><div><strong>${escape(lookup[x.id].word)}</strong><p class="resultMeaning">${escape(lookup[x.id].definition)}</p>${x.correct?'':'<small>'+escape(x.answer?'You typed '+x.answer:'Passed')+'</small>'}</div><span class="badge ${x.correct&&!x.assisted?'mastered':'tricky'}">${x.correct?x.assisted?'Hint used':'Correct':'Review'}</span></div>`).join('')}`;
 }
 function answer(pass=false){
@@ -403,12 +406,7 @@ document.addEventListener('click',event=>{
  case 'cancelGoal':$('#goalDialog').close();break;
  case 'endTest':confirmAction('End this test?',s.results.length?'Only the answers you submitted will count toward this score.':'You haven’t submitted any answers. No score will be recorded.','End test',()=>{
   stop();
-  if(!s.results.length)state.session=null;
-  else{
-   s.queue.length=s.base=s.results.length;
-   s.phase='complete';
-   state.tests.push({date:C.day(),total:s.base,misses:s.results.filter(x=>!x.correct).map(x=>x.id)});
-  }
+  C.endTest(state);
   save();render();
  });break;
  case 'again':state.session=null;save();render();window.scrollTo(0,0);break;
@@ -466,7 +464,7 @@ document.addEventListener('input',event=>{
 document.addEventListener('change',event=>{
  const el=event.target,v=el.value;
  if(el.id==='effects'){state.settings.effects=v==='on';save();stop();}
- if(el.id==='scope'){const n=testPool().length;$('#testSize').max=n;$('#testSize').value=Math.min(n,state.settings.goal);$('#testLimit').textContent=plural(n)+' available';}
+ if(el.id==='scope'){const n=testPool().length;$('#testSize').max=n;$('#testSize').value=n;$('#testLimit').textContent=plural(n)+' available';}
  if(el.id==='status'){filter=v;updateBank();}
  if(el.id==='file'){restore(el.files[0]);el.value='';}
  if(el.id==='voice'||el.id==='rate'){stop();state.settings[el.id]=el.id==='rate'?Number(v):v;save();}
